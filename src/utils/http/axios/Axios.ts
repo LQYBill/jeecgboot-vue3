@@ -1,3 +1,5 @@
+import { createOrderFormLoader, isOrderForm } from './orderForm';
+import { getTenantId, getToken } from '/@/utils/auth';
 import type { AxiosRequestConfig, AxiosInstance, AxiosResponse, AxiosError } from 'axios';
 import type { RequestOptions, Result, UploadFileParams, UploadFileCallBack } from '/#/axios';
 import type { CreateAxiosOptions } from './axiosTransform';
@@ -18,6 +20,7 @@ export * from './axiosTransform';
  * @description:  axios module
  */
 export class VAxios {
+  private readonly loadOrderForm = createOrderFormLoader();
   private axiosInstance: AxiosInstance;
   private readonly options: CreateAxiosOptions;
 
@@ -186,6 +189,12 @@ export class VAxios {
   }
 
   get<T = any>(config: AxiosRequestConfig, options?: RequestOptions): Promise<T> {
+    if (isOrderForm(config.url) && options?.isTransformResponse === false && !config.headers &&
+      !Object.keys(config.params || {}).length && Object.keys(options).length === 1 &&
+      Object.keys(config).every((key) => key === 'url' || key === 'params')) {
+      const key = JSON.stringify([config.url, getToken(), getTenantId()]);
+      return this.loadOrderForm(key, () => this.request<T>({ ...config, method: 'GET' }, options));
+    }
     return this.request({ ...config, method: 'GET' }, options);
   }
 
