@@ -289,6 +289,7 @@
   </PageWrapper>
 </template>
 <script setup lang="ts">
+import { createEstimateQueue } from '../../estimateQueue';
 import {PageWrapper} from "/@/components/Page";
 import {onMounted, onUnmounted, provide, reactive, ref, h, unref, nextTick} from "vue";
 import {useMessage} from "/@/hooks/web/useMessage";
@@ -354,10 +355,8 @@ onMounted (async ()=> {
   await loadCustomerList();
   step.value = stepsEnum.orderStatusSelection;
 });
-onUnmounted(() => {
-  controller.abort();
-});
-let controller = new AbortController();
+const estimates = createEstimateQueue();
+onUnmounted(estimates.clear);
 const useForm = Form.useForm;
 const formRef = ref();
 const customerRef = ref();
@@ -1058,7 +1057,8 @@ async function makeManualCompleteInvoice() {
     });
 }// end of makeManualCompleteInvoice
 function clearSelectedOrderEstimation() {
-  controller.abort();
+  estimates.clear();
+  makeManualInvoiceSpinning.value = false;
   checkedKeys.value = [];
   estimation.value = [];
   estimatesReady.value = true;
@@ -1285,6 +1285,8 @@ function clearField(field:any) {
       manualCompleteInvoiceDisabled.value = true;
       makeManualInvoiceLoading.value = false;
       manualCompleteInvoiceLoading.value = false;
+      estimates.clear();
+      makeManualInvoiceSpinning.value = false;
       checkedKeys.value = [];
       estimatesReady.value = true;
       estimation.value = [];
@@ -1345,15 +1347,17 @@ function clearField(field:any) {
     default :
       clearField("manualSelection");
       clearField("selectAll");
-      controller.abort();
       break;
   }
   Object.keys(fields).map((key) => {
     formState[key] = fields[key];
   });
 }
-async function onSelectChange(selectedRowKeys: (string | number)[], selectionRows) {
-  // controller.abort();
+function onSelectChange(selectedRowKeys: (string | number)[], selectionRows) {
+  estimates.clear();
+  estimation.value = [];
+  manualCompleteInvoiceDisabled.value = true;
+  makeManualInvoiceDisabled.value = true;
   estimatesReady.value = false;
   makeManualInvoiceSpinning.value = true;
   if (selectedRowKeys.length > 0) {
@@ -1369,68 +1373,65 @@ async function onSelectChange(selectedRowKeys: (string | number)[], selectionRow
       selectedRowKeys.splice(index, 1);
     }
 
+    if (!selectedRowKeys.length) {
+      clearSelectedOrderEstimation();
+      return;
+    }
     checkedKeys.value = selectedRowKeys;
     copyDisabled.value = false;
     step.value = stepsEnum.invoiceTypeSelection;
     const params = {
       clientID: customerId.value,
       invoiceEntityId: formState.invoiceEntityId,
-      orderIds: checkedKeys.value,
+      orderIds: [...checkedKeys.value],
       type: getInvoiceMethod(),
     };
-    controller = new AbortController();
-    const {signal} = controller;
-    await fetchCompleteFeesEstimation(params, signal)
-      .then(
-        res => {
-          estimation.value = [];
-          for (let shop in res) {
-            // let shopName = getShopName(shop);
-            const shopEstimation: Estimation = res[shop];
-            // shopEstimation.shop = shopName;
-            estimation.value.push(shopEstimation);
-            const errors = shopEstimation.errorMessages;
-            let errorMessage = `<p>Shop ${shopEstimation.shop} : </p>`;
-            if (errors && errors.length > 0) {
-              errorMessage += `<ul>`;
-              for (let error of errors) {
-                errorMessage += `<li>${error}</li>`;
-              }
-              errorMessage += `</ul>`;
-              const vnodeContent = h('div', {
-                innerHTML: errorMessage
-              });
-              notification.error({
-                message: 'Error while fetching estimation',
-                description: vnodeContent,
-                duration: null,
-                placement: 'bottomRight',
-              });
+    estimates.schedule(async (current) => {
+      try {
+        const res = await fetchCompleteFeesEstimation(params);
+        if (!current()) return;
+        for (let shop in res) {
+          // let shopName = getShopName(shop);
+          const shopEstimation: Estimation = res[shop];
+          // shopEstimation.shop = shopName;
+          estimation.value.push(shopEstimation);
+          const errors = shopEstimation.errorMessages;
+          let errorMessage = `<p>Shop ${shopEstimation.shop} : </p>`;
+          if (errors && errors.length > 0) {
+            errorMessage += `<ul>`;
+            for (let error of errors) {
+              errorMessage += `<li>${error}</li>`;
             }
+            errorMessage += `</ul>`;
+            const vnodeContent = h('div', {
+              innerHTML: errorMessage
+            });
+            notification.error({
+              message: 'Error while fetching estimation',
+              description: vnodeContent,
+              duration: null,
+              placement: 'bottomRight',
+            });
           }
+        }
+        estimatesReady.value = true;
+        await checkSkuPrices(params);
+        if (!current()) return;
+        purchasePricesAvailable.value = true;
+        manualCompleteInvoiceDisabled.value = false;
+      } catch (error) {
+        if (!current()) return;
+        purchasePricesAvailable.value = false;
+        console.error(error);
+      } finally {
+        if (current()) {
+          makeManualInvoiceDisabled.value = !estimatesReady.value;
+          makeManualInvoiceSpinning.value = false;
           estimatesReady.value = true;
         }
-      ).catch(e => {
-        console.error(e);
-        notification.error({
-          message: 'Error while fetching estimation',
-          description: e,
-          duration: null,
-          placement: 'bottomRight',
-        });
-      });
-    await checkSkuPrices(params)
-      .then(
-        () => {
-          purchasePricesAvailable.value = true;
-        }
-      ).catch(e => {
-      console.error(e);
-      purchasePricesAvailable.value = false;
-    }).finally(() => {
-      manualCompleteInvoiceDisabled.value = checkedKeys.value.length === 0 || !purchasePricesAvailable.value;
-      makeManualInvoiceDisabled.value = false;
+      }
     });
+    return;
   } else {
     checkedKeys.value = selectedRowKeys;
     estimation.value = [];
