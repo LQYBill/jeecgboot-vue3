@@ -58,7 +58,7 @@ export const makeShippingInvoiceRequest = async (params) => {
 export const makeCompleteInvoiceRequest = async (params) => {
   return await defHttp.post({url: Api.makeCompleteInvoice, params})
 }
-export const fetchCompleteFeesEstimation = async (params, signal: AbortSignal) => {
+export const fetchCompleteFeesEstimation = async (params, signal?: AbortSignal) => {
   return await defHttp.post({url: Api.completeFeesEstimation, params, signal})
 }
 export const checkSkuPrices = async (params: Recordable) => {

@@ -232,6 +232,10 @@
   </Result>
 </template>
 <script lang="ts" setup>
+import { createEstimateQueue } from '../../estimateQueue';
+import { onUnmounted as onEstimateUnmount } from 'vue';
+const estimates = createEstimateQueue();
+onEstimateUnmount(estimates.clear);
 
 import {computed, onBeforeMount, reactive, ref, Ref, unref} from "vue";
 import BasicTable from "/@/components/Table/src/BasicTable.vue";
@@ -474,9 +478,18 @@ function handleInvoiceEntityChange(id?: string) {
   const matched = invoiceEntityOptions.value.find((item) => item.value === id);
   selectedInvoiceEntity.value = matched?.raw || null;
 }
+function resetEstimate() {
+  estimates.clear();
+  estimatesReady.value = true;
+  estimation.value = [];
+}
+function clearOrderSelection() {
+  resetEstimate();
+  clearSelectedRowKeys();
+}
 function loadShopList(clientID: string) {
   if (clientInfoReady.value)
-    clearSelectedRowKeys();
+    clearOrderSelection();
   defHttp.get({url : Api.getSelfInvoiceShops, params: {clientID}})
     .then(res => {
       shopList.value = res.map(
@@ -515,7 +528,7 @@ function handleShopChange(shops: string) {
   page.value = 1;
   // pageSize.value = 50;
   total.value = 0;
-  clearSelectedRowKeys();
+  clearOrderSelection();
   orderList.value = [];
   selectedOrdersWithStock.value = [];
   selectedShopIds.value = shops;
@@ -618,6 +631,7 @@ function checkCanIgnoreStock() {
   return true;
 }
 function clearField(field:any) {
+  resetEstimate();
   let fields:any = {};
   switch (field) {
     case "shop":
@@ -716,8 +730,7 @@ async function syncSkus() {
 async function loadOrders(arg?:number) {
   if(arg === 1) {
     ipagination.value.current = 1;
-    clearSelectedRowKeys();
-    estimation.value = [];
+    clearOrderSelection();
     selectedOrdersWithStock.value = [];
   }
   const params = getQueryParams();
@@ -741,7 +754,7 @@ async function loadOrders(arg?:number) {
         total: total.value,
       });
       const orderIds = orderList.value.map(order => order.id);
-      await loadOrderEstimations({orderIds, clientID: client.value!.id});
+      if (orderIds.length) await loadOrderEstimations({orderIds, clientID: client.value!.id});
     })
     .catch(e => {
       console.error(e);
@@ -773,6 +786,7 @@ function showPaginationTotal(total: number, range: [number, number]) {
   return range[0] + '-' + range[1] + ' / ' + total;
 }
 function onSelectChange(selectedRowKeys: (string | number)[], selectionRows: Recordable[]) {
+  resetEstimate();
   makeShippingDisabled.value = true;
   makePurchaseDisabled.value = true;
   makeCompleteDisabled.value = true;
@@ -805,41 +819,33 @@ function onSelectChange(selectedRowKeys: (string | number)[], selectionRows: Rec
         selectedOrdersWithStock.value.push(row.id);
     }
   }
-  makeShippingDisabled.value = !shippingInvoiceAvailable;
-  makePurchaseDisabled.value = !purchaseInvoiceAvailable;
-  makeCompleteDisabled.value = canIgnoreStock.value ?
-    !shippingInvoiceAvailable
-    : !(shippingInvoiceAvailable && purchaseInvoiceAvailable);
-
   for(let idx of uncheckableRowKeys) {
     let index = selectedRowKeys.indexOf(idx);
     selectedRowKeys.splice(index, 1);
   }
+  if (!selectedRowKeys.length) {
+    estimatesReady.value = true;
+    return;
+  }
   let param = {
     clientID: client.value!.id,
-    orderIds: getSelectRowKeys(),
+    orderIds: [...selectedRowKeys],
     type: "preshipping",
   };
-  defHttp.post({url: Api.completeFeesEstimation, params: param})
-    .then(
-      (res:{[key: string]: Estimation}) => {
-        if(selectedRowKeys.length == 0) {
-          estimation.value = [];
-          estimatesReady.value = true;
-          return;
-        }
-        estimation.value = [];
-        for(let shop in res) {
-          // let shopName = getShopName(shop);
-          let shopEstimation = res[shop];
-          // shopEstimation.shop = shopName;
-          estimation.value.push(shopEstimation);
-        }
-        estimatesReady.value = true;
-      }
-    ).catch(e => {
-      console.error(e);
-    });
+  estimates.schedule(async (current) => {
+    try {
+      const result = await defHttp.post({url: Api.completeFeesEstimation, params: param});
+      if (!current()) return;
+      estimation.value = Object.values(result);
+      makeShippingDisabled.value = !shippingInvoiceAvailable;
+      makePurchaseDisabled.value = !purchaseInvoiceAvailable;
+      makeCompleteDisabled.value = canIgnoreStock.value
+        ? !shippingInvoiceAvailable
+        : !(shippingInvoiceAvailable && purchaseInvoiceAvailable);
+    } finally {
+      if (current()) estimatesReady.value = true;
+    }
+  });
 }
 function getShopName(shopId: string) {
   for(let shopDict of shopList.value) {
@@ -911,7 +917,7 @@ function makeManualShippingInvoice() {
       console.error(e);
     })
     .finally(() => {
-      clearSelectedRowKeys();
+      clearOrderSelection();
       shopDisabled.value = false;
       searchDisabled.value = false;
       loadOrders(1);
@@ -948,7 +954,7 @@ function makeManualPurchaseInvoice() {
       console.error(e);
     })
     .finally(() => {
-      clearSelectedRowKeys();
+      clearOrderSelection();
       shopDisabled.value = false;
       searchDisabled.value = false;
       loadOrders(1);
@@ -988,7 +994,7 @@ function makeCompleteManualInvoice() {
       console.error(e);
     })
     .finally(() => {
-      clearSelectedRowKeys();
+      clearOrderSelection();
       shopDisabled.value = false;
       searchDisabled.value = false;
       loadOrders();
@@ -1077,7 +1083,7 @@ const handleReset = (clearFilters) => {
 function handleChangeCopyMode(v: boolean) {
   isCopyMode.value = v;
   clipboardRef.value = '';
-  clearSelectedRowKeys();
+  clearOrderSelection();
 }
 function handleCopyOrderNumbers() {
   const selectedRows = getSelectRows();

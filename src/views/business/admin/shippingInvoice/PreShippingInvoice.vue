@@ -145,6 +145,10 @@
   </PageWrapper>
 </template>
 <script setup lang="ts">
+import { createEstimateQueue } from '../../estimateQueue';
+import { onUnmounted as onEstimateUnmount } from 'vue';
+const estimates = createEstimateQueue();
+onEstimateUnmount(estimates.clear);
 // TODO : add date, country and shop search filter
 import {PageWrapper} from "/@/components/Page";
 import {onMounted, reactive, ref} from "vue";
@@ -419,6 +423,8 @@ function handleClientChange(id) {
   shopDisabled.value = true;
   searchDisabled.value = true;
   shippingFeesEstimates.value = [];
+  estimates.clear();
+  estimatesReady.value = true;
   checkedKeys.value = [];
   ipagination.value.current = 1
   ipagination.value.pageSize = 100
@@ -557,6 +563,8 @@ function makeInvoice() {
     .then(
       res => {
         console.log(`make invoice ${res}`);
+        estimates.clear();
+        estimatesReady.value = true;
         checkedKeys.value = [];
         let filename = res.filename;
         let code = res.invoiceCode;
@@ -598,6 +606,8 @@ function makeCompleteInvoice() {
     .then(
       res => {
         console.log(`make complete invoice res : ${res}`);
+        estimates.clear();
+        estimatesReady.value = true;
         checkedKeys.value = [];
         let filename = res.filename;
         let code = res.invoiceCode;
@@ -682,6 +692,7 @@ function clearField(field) {
       syncDisabled.value = true;
     default :
       makeInvoiceDisabled.value = true;
+      estimates.clear();
       completeInvoiceDisabled.value = true;
       estimatesReady.value = true;
       shippingFeesEstimates.value = [];
@@ -696,8 +707,9 @@ function clearField(field) {
   });
 }
 function onSelectChange(selectedRowKeys: (string | number)[], selectionRows) {
+  estimates.clear();
+  shippingFeesEstimates.value = [];
   estimatesReady.value = false;
-  console.log("checkedKeys------>", checkedKeys);
   checkedKeys.value = selectedRowKeys;
   makeInvoiceDisabled.value = checkedKeys.value.length === 0;
   completeInvoiceDisabled.value = checkedKeys.value.length === 0 || !purchasePricesAvailable.value;
@@ -705,23 +717,17 @@ function onSelectChange(selectedRowKeys: (string | number)[], selectionRows) {
     let param = {
       clientID: customerId.value,
       invoiceEntityId: formState.invoiceEntityId,
-      orderIds: selectedRowKeys,
+      orderIds: [...selectedRowKeys],
       type: "pre-shipping"
     };
-    defHttp.post({url: Api.estimateShippingFees, params: param})
-      .then(
-        res => {
-          // if (res.message !== "[]") {
-          //   createMessage.info(res.message, 10)
-          // }
-          console.log(`estimate res : ${JSON.stringify(res)}`)
-          shippingFeesEstimates.value = res;
-          estimatesReady.value = true;
-        }
-
-      ).catch(e => {
-        console.error(e);
-    })
+    estimates.schedule(async (current) => {
+      try {
+        const result = await defHttp.post({url: Api.estimateShippingFees, params: param});
+        if (current()) shippingFeesEstimates.value = result;
+      } finally {
+        if (current()) estimatesReady.value = true;
+      }
+    });
   } else {
     shippingFeesEstimates.value = [];
     estimatesReady.value = true;
